@@ -1,0 +1,191 @@
+import React, { useState, useCallback } from 'react';
+import { analyzeImageForHazards, generateSmeacsReport } from './services/geminiService';
+import { AnalysisResult } from './types';
+import ImageUploader from './components/ImageUploader';
+import HazardAnalysis from './components/HazardAnalysis';
+import Spinner from './components/Spinner';
+
+// Helper function defined outside the component to prevent re-creation on renders
+const fileToBase64 = (file: File): Promise<{ base64: string; mimeType: string }> => {
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.readAsDataURL(file);
+        reader.onload = () => {
+            const result = reader.result as string;
+            const base64 = result.split(',')[1];
+            resolve({ base64, mimeType: file.type });
+        };
+        reader.onerror = (error) => reject(error);
+    });
+};
+
+
+const App: React.FC = () => {
+    const [selectedFile, setSelectedFile] = useState<File | null>(null);
+    const [imageUrl, setImageUrl] = useState<string | null>(null);
+    const [analysisResult, setAnalysisResult] = useState<AnalysisResult | null>(null);
+    const [isLoading, setIsLoading] = useState<boolean>(false);
+    const [error, setError] = useState<string | null>(null);
+    
+    const [smeacsReport, setSmeacsReport] = useState<string | null>(null);
+    const [isGeneratingSmeacs, setIsGeneratingSmeacs] = useState<boolean>(false);
+    const [smeacsError, setSmeacsError] = useState<string | null>(null);
+    
+    // Store base64 and mimeType for PDF generation
+    const [imageBase64, setImageBase64] = useState<string | null>(null);
+    const [imageMimeType, setImageMimeType] = useState<string | null>(null);
+
+    const handleImageSelect = (file: File) => {
+        // Revoke the old object URL to prevent memory leaks, if one exists
+        if (imageUrl) {
+            URL.revokeObjectURL(imageUrl);
+        }
+
+        // Set the new file and create a new object URL for display
+        setSelectedFile(file);
+        setImageUrl(URL.createObjectURL(file));
+
+        // Reset the state related to any previous analysis, ensuring a clean slate for the new image
+        setAnalysisResult(null);
+        setError(null);
+        setIsLoading(false);
+        setSmeacsReport(null);
+        setIsGeneratingSmeacs(false);
+        setSmeacsError(null);
+        setImageBase64(null);
+        setImageMimeType(null);
+    };
+
+    const handleAnalyzeClick = useCallback(async () => {
+        if (!selectedFile) {
+            setError("Please select an image first.");
+            return;
+        }
+
+        setIsLoading(true);
+        setError(null);
+        setAnalysisResult(null);
+        setSmeacsReport(null);
+        setSmeacsError(null);
+
+        try {
+            const { base64, mimeType } = await fileToBase64(selectedFile);
+            setImageBase64(base64);
+            setImageMimeType(mimeType);
+            
+            const result = await analyzeImageForHazards(base64, mimeType);
+            setAnalysisResult(result);
+        } catch (err: any) {
+            setError(err.message || "An unexpected error occurred.");
+        } finally {
+            setIsLoading(false);
+        }
+    }, [selectedFile]);
+    
+    const handleGenerateSmeacs = useCallback(async (level: string, agency: string, func: string, subUnit: string, mission: string, vector: string, wordCount: number) => {
+        if (!analysisResult || !analysisResult.hazards || analysisResult.hazards.length === 0) {
+            setSmeacsError("Cannot generate a report without identified hazards.");
+            return;
+        }
+
+        setIsGeneratingSmeacs(true);
+        setSmeacsError(null);
+        
+        // Do not clear the previous report, so the mission can be reused if the user just changes a dropdown
+        // setSmeacsReport(null); 
+
+        try {
+            const report = await generateSmeacsReport(analysisResult.hazards, level, agency, func, subUnit, mission, vector, wordCount);
+            setSmeacsReport(report);
+        } catch (err: any) {
+            setSmeacsError(err.message || "An unexpected error occurred while generating the SMEACS report.");
+        } finally {
+            setIsGeneratingSmeacs(false);
+        }
+    }, [analysisResult]);
+
+
+    const handleReset = () => {
+        setSelectedFile(null);
+        if (imageUrl) {
+            URL.revokeObjectURL(imageUrl);
+        }
+        setImageUrl(null);
+        setAnalysisResult(null);
+        setError(null);
+        setIsLoading(false);
+        setSmeacsReport(null);
+        setIsGeneratingSmeacs(false);
+        setSmeacsError(null);
+        setImageBase64(null);
+        setImageMimeType(null);
+    };
+
+    return (
+        <div className="min-h-screen bg-gray-50 flex flex-col items-center p-4 sm:p-6 md:p-8">
+            <header className="w-full max-w-5xl mx-auto text-center mb-6">
+                <h1 className="text-4xl sm:text-5xl font-extrabold text-brand-primary tracking-tight">
+                    Sage AI Hazard Checker
+                </h1>
+                <p className="mt-2 text-lg text-gray-600">
+                    Upload an image to identify potential workplace risks and safety hazards.
+                </p>
+            </header>
+
+            <main className="w-full max-w-5xl mx-auto bg-white rounded-xl shadow-lg p-6 sm:p-8">
+                {!imageUrl ? (
+                    <ImageUploader onImageSelect={handleImageSelect} disabled={isLoading} />
+                ) : (
+                    <div className="flex flex-col items-center">
+                        <div className="w-full max-w-lg mb-4 border-2 border-gray-200 rounded-lg overflow-hidden shadow-sm">
+                            <img src={imageUrl} alt="Analysis subject" className="w-full h-auto object-contain" />
+                        </div>
+                        <div className="flex space-x-4">
+                            <button
+                                onClick={handleAnalyzeClick}
+                                disabled={isLoading || isGeneratingSmeacs}
+                                className="inline-flex items-center justify-center px-6 py-3 border border-transparent text-base font-medium rounded-md shadow-sm text-white bg-brand-secondary hover:bg-brand-primary focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-brand-secondary disabled:bg-gray-400 disabled:cursor-not-allowed transition-colors"
+                            >
+                                {isLoading ? (
+                                    <>
+                                        <Spinner />
+                                        <span className="ml-2">Analyzing...</span>
+                                    </>
+                                ) : (
+                                    'Analyze Image'
+                                )}
+                            </button>
+                             <button
+                                onClick={handleReset}
+                                disabled={isLoading || isGeneratingSmeacs}
+                                className="px-6 py-3 border border-gray-300 text-base font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 disabled:opacity-50"
+                            >
+                                New Image
+                            </button>
+                        </div>
+                    </div>
+                )}
+                
+                <div className="mt-6">
+                    <HazardAnalysis 
+                        analysisResult={analysisResult}
+                        isLoading={isLoading && !!imageUrl}
+                        error={error}
+                        imageUploaded={!!imageUrl}
+                        onGenerateSmeacs={handleGenerateSmeacs}
+                        isGeneratingSmeacs={isGeneratingSmeacs}
+                        smeacsReport={smeacsReport}
+                        smeacsError={smeacsError}
+                        imageBase64={imageBase64}
+                        imageMimeType={imageMimeType}
+                    />
+                </div>
+            </main>
+             <footer className="w-full max-w-5xl mx-auto text-center mt-8 text-sm text-gray-500">
+                <p>&copy; {new Date().getFullYear()} Sage AI Hazard Checker. Powered by Google Gemini.</p>
+            </footer>
+        </div>
+    );
+};
+
+export default App;

@@ -1,0 +1,5 @@
+{
+  "name": "Sage AI Hazard Checker",
+  "description": "An AI-powered image analyzer that identifies potential risks and hazards in uploaded images, providing detailed descriptions, severity levels, and mitigation strategies.",
+  "requestFramePermissions": []
+}
