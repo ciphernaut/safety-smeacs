@@ -1,5 +1,62 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { LlmSettings, LlmProvider, PRESETS, DEFAULT_SETTINGS } from '../services/llmSettings';
+import { ChromeAiStatus, chromeAiStatus, downloadChromeAiModel } from '../services/chromeAi';
+
+const CHROME_MODEL_LABEL = 'Gemini Nano (on device)';
+
+const chromeStatusText: Record<ChromeAiStatus, string> = {
+    unsupported: "This browser doesn't have a built-in AI model. It needs desktop Chrome 148 or later (Chrome on Android and iPhone isn't supported yet).",
+    unavailable: "Chrome has a built-in model, but this device can't run it. It needs a GPU with more than 4 GB VRAM (or 16 GB RAM and 4 CPU cores), and 22 GB free disk space.",
+    downloadable: 'The model needs a one-off download of a few GB. Use an unmetered connection.',
+    downloading: 'The model is downloading…',
+    available: 'Ready. Photos and reports stay on this device; nothing is sent to a server.',
+};
+
+const ChromeAiSection: React.FC = () => {
+    const [status, setStatus] = useState<ChromeAiStatus | null>(null);
+    const [progress, setProgress] = useState<number | null>(null);
+    const [error, setError] = useState<string | null>(null);
+
+    useEffect(() => { chromeAiStatus().then(setStatus); }, []);
+
+    const download = async () => {
+        setError(null);
+        setProgress(0);
+        try {
+            await downloadChromeAiModel(setProgress);
+            setStatus(await chromeAiStatus());
+        } catch (e: any) {
+            setError(e?.message || 'The download failed.');
+        } finally {
+            setProgress(null);
+        }
+    };
+
+    if (!status) return <p className="text-sm text-gray-500">Checking this browser…</p>;
+    const ok = status === 'available';
+    const canDownload = status === 'downloadable' || status === 'downloading';
+
+    return (
+        <div className={`rounded-md border p-3 text-sm ${ok ? 'border-green-300 bg-green-50 text-green-800' : canDownload ? 'border-gray-300 bg-gray-50 text-gray-700' : 'border-amber-300 bg-amber-50 text-amber-800'}`}>
+            <p>{chromeStatusText[status]}</p>
+            {canDownload && (
+                <div className="mt-2 flex items-center gap-3">
+                    <button
+                        type="button"
+                        onClick={download}
+                        disabled={progress !== null}
+                        className="rounded-md bg-brand-secondary px-3 py-1.5 text-sm font-medium text-white hover:bg-brand-primary disabled:bg-gray-400"
+                    >
+                        {progress !== null ? 'Downloading…' : 'Download model'}
+                    </button>
+                    {progress !== null && <span>{Math.round(progress * 100)}%</span>}
+                </div>
+            )}
+            {error && <p className="mt-2 text-red-700">{error}</p>}
+            <p className="mt-2 text-xs opacity-80">Smaller than cloud models, so expect simpler hazard lists and shorter briefings.</p>
+        </div>
+    );
+};
 
 interface SettingsPanelProps {
     settings: LlmSettings;
@@ -59,12 +116,23 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({ settings, onSave, onClear
                             id="provider"
                             className={inputClass}
                             value={draft.provider}
-                            onChange={e => update('provider', e.target.value as LlmProvider)}
+                            onChange={e => {
+                                const provider = e.target.value as LlmProvider;
+                                setDraft(d => ({
+                                    ...d,
+                                    provider,
+                                    ...(provider === 'chrome' ? { endpoint: '', model: CHROME_MODEL_LABEL }
+                                        : d.model === CHROME_MODEL_LABEL ? { model: '' } : {}),
+                                }));
+                            }}
                         >
                             <option value="gemini">Google Gemini</option>
                             <option value="openai">OpenAI-compatible (OpenAI, OpenRouter, Ollama, LM Studio…)</option>
+                            <option value="chrome">Chrome built-in, on device (no key needed)</option>
                         </select>
                     </div>
+
+                    {draft.provider === 'chrome' ? <ChromeAiSection /> : (<>
 
                     <div>
                         <label className={labelClass} htmlFor="endpoint">Endpoint</label>
@@ -125,6 +193,7 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({ settings, onSave, onClear
                             If unticked, the key is forgotten when you close this tab. Don't tick it on a shared computer.
                         </p>
                     </div>
+                    </>)}
 
                     <div className="flex items-center justify-between pt-2">
                         <button

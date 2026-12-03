@@ -3,6 +3,7 @@ import { AnalysisResult, Hazard } from '../types';
 import { agencyTypes } from "../aiims/agencies";
 import { aiimsFunctions, lookupTable, roleNames } from "../aiims/lookup-table";
 import { LlmSettings, settingsProblem } from "./llmSettings";
+import { generateWithChromeAi } from "./chromeAi";
 
 // ---------------------------------------------------------------------------
 // Provider plumbing: one call shape for the Gemini native API and any
@@ -22,7 +23,11 @@ interface GenerateRequest {
 const generateText = async (settings: LlmSettings, req: GenerateRequest): Promise<string> => {
     const problem = settingsProblem(settings);
     if (problem) throw new Error(problem);
-    return settings.provider === 'gemini' ? generateWithGemini(settings, req) : generateWithOpenAiCompatible(settings, req);
+    switch (settings.provider) {
+        case 'gemini': return generateWithGemini(settings, req);
+        case 'chrome': return generateWithChromeAi({ prompt: req.prompt, image: req.image, jsonSchema: req.json?.jsonSchema });
+        default: return generateWithOpenAiCompatible(settings, req);
+    }
 };
 
 const generateWithGemini = async (settings: LlmSettings, req: GenerateRequest): Promise<string> => {

@@ -32,4 +32,10 @@ Supported API types:
   or a local Ollama / LM Studio server (`http://localhost:11434/v1`). The endpoint must allow browser (CORS) requests;
   for Ollama, start it with `OLLAMA_ORIGINS=*` (or your site's origin).
 
+- **Chrome built-in (on device)**: Chrome's own Gemini Nano model through the
+  [Prompt API](https://developer.chrome.com/docs/ai/prompt-api). No key, and photos never leave the device. It needs desktop
+  Chrome 148+ on capable hardware (a GPU with more than 4 GB VRAM, or 16 GB RAM, plus 22 GB free disk) and a one-off model
+  download from **AI settings → Download model**. It doesn't work in Chrome on Android or iPhone yet. The app detects the API
+  rather than the platform, so it will work there once Chrome adds it. It's a small model, so expect simpler results than cloud models.
+
 Hazard analysis sends a photo, so pick a model that accepts images.

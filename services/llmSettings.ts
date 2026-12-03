@@ -1,10 +1,11 @@
 // User-supplied model connection settings. Nothing here is baked into the build:
 // each user brings their own API key, model and endpoint, stored only in their browser.
 
-export type LlmProvider = 'gemini' | 'openai';
+export type LlmProvider = 'gemini' | 'openai' | 'chrome';
 
 export interface LlmSettings {
-    /** 'gemini' = Google Gemini native API; 'openai' = any OpenAI-compatible /chat/completions API. */
+    /** 'gemini' = Google Gemini native API; 'openai' = any OpenAI-compatible /chat/completions API;
+     *  'chrome' = the browser's built-in on-device model (Chrome Prompt API), no endpoint or key. */
     provider: LlmProvider;
     /** Base URL of the API. For 'openai' this is the URL that /chat/completions is appended to. Empty = provider default. */
     endpoint: string;
@@ -26,6 +27,7 @@ export const PRESETS: LlmPreset[] = [
     { label: 'Google Gemini', provider: 'gemini', endpoint: '', model: 'gemini-2.5-flash', needsKey: true },
     { label: 'OpenAI', provider: 'openai', endpoint: 'https://api.openai.com/v1', model: 'gpt-4o-mini', needsKey: true },
     { label: 'OpenRouter', provider: 'openai', endpoint: 'https://openrouter.ai/api/v1', model: 'google/gemini-2.5-flash', needsKey: true },
+    { label: 'Chrome built-in (on device)', provider: 'chrome', endpoint: '', model: 'Gemini Nano (on device)', needsKey: false },
     { label: 'Ollama (local)', provider: 'openai', endpoint: 'http://localhost:11434/v1', model: 'qwen2.5vl', needsKey: false },
 ];
 
@@ -68,6 +70,7 @@ export const clearSettings = (): void => {
 
 /** Returns a reason the settings can't be used yet, or null if they look usable. */
 export const settingsProblem = (s: LlmSettings): string | null => {
+    if (s.provider === 'chrome') return null;
     if (!s.model.trim()) return 'Choose a model in AI settings.';
     if (s.provider === 'openai' && !s.endpoint.trim()) return 'Enter an API endpoint in AI settings.';
     if (s.provider === 'gemini' && !s.apiKey.trim()) return 'Enter your Gemini API key in AI settings.';
