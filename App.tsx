@@ -1,5 +1,7 @@
 import React, { useState, useCallback } from 'react';
-import { analyzeImageForHazards, generateSmeacsReport } from './services/geminiService';
+import { analyzeImageForHazards, generateSmeacsReport } from './services/aiService';
+import { LlmSettings, loadSettings, saveSettings, clearSettings, settingsProblem, DEFAULT_SETTINGS } from './services/llmSettings';
+import SettingsPanel from './components/SettingsPanel';
 import { AnalysisResult } from './types';
 import ImageUploader from './components/ImageUploader';
 import HazardAnalysis from './components/HazardAnalysis';
@@ -35,6 +37,21 @@ const App: React.FC = () => {
     const [imageBase64, setImageBase64] = useState<string | null>(null);
     const [imageMimeType, setImageMimeType] = useState<string | null>(null);
 
+    const [llmSettings, setLlmSettings] = useState<LlmSettings>(loadSettings);
+    const [showSettings, setShowSettings] = useState<boolean>(() => settingsProblem(loadSettings()) !== null);
+    const settingsMissing = settingsProblem(llmSettings);
+
+    const handleSaveSettings = (settings: LlmSettings) => {
+        saveSettings(settings);
+        setLlmSettings(settings);
+        setShowSettings(false);
+    };
+
+    const handleClearSettings = () => {
+        clearSettings();
+        setLlmSettings({ ...DEFAULT_SETTINGS });
+    };
+
     const handleImageSelect = (file: File) => {
         // Revoke the old object URL to prevent memory leaks, if one exists
         if (imageUrl) {
@@ -61,6 +78,11 @@ const App: React.FC = () => {
             setError("Please select an image first.");
             return;
         }
+        if (settingsMissing) {
+            setError(settingsMissing);
+            setShowSettings(true);
+            return;
+        }
 
         setIsLoading(true);
         setError(null);
@@ -73,18 +95,23 @@ const App: React.FC = () => {
             setImageBase64(base64);
             setImageMimeType(mimeType);
             
-            const result = await analyzeImageForHazards(base64, mimeType);
+            const result = await analyzeImageForHazards(llmSettings, base64, mimeType);
             setAnalysisResult(result);
         } catch (err: any) {
             setError(err.message || "An unexpected error occurred.");
         } finally {
             setIsLoading(false);
         }
-    }, [selectedFile]);
+    }, [selectedFile, llmSettings, settingsMissing]);
     
     const handleGenerateSmeacs = useCallback(async (level: string, agency: string, func: string, subUnit: string, mission: string, vector: string, wordCount: number) => {
         if (!analysisResult || !analysisResult.hazards || analysisResult.hazards.length === 0) {
             setSmeacsError("Cannot generate a report without identified hazards.");
+            return;
+        }
+        if (settingsMissing) {
+            setSmeacsError(settingsMissing);
+            setShowSettings(true);
             return;
         }
 
@@ -95,14 +122,14 @@ const App: React.FC = () => {
         // setSmeacsReport(null); 
 
         try {
-            const report = await generateSmeacsReport(analysisResult.hazards, level, agency, func, subUnit, mission, vector, wordCount);
+            const report = await generateSmeacsReport(llmSettings, analysisResult.hazards, level, agency, func, subUnit, mission, vector, wordCount);
             setSmeacsReport(report);
         } catch (err: any) {
             setSmeacsError(err.message || "An unexpected error occurred while generating the SMEACS report.");
         } finally {
             setIsGeneratingSmeacs(false);
         }
-    }, [analysisResult]);
+    }, [analysisResult, llmSettings, settingsMissing]);
 
 
     const handleReset = () => {
@@ -123,7 +150,24 @@ const App: React.FC = () => {
 
     return (
         <div className="min-h-screen bg-gray-50 flex flex-col items-center p-4 sm:p-6 md:p-8">
+            {showSettings && (
+                <SettingsPanel
+                    settings={llmSettings}
+                    onSave={handleSaveSettings}
+                    onClear={handleClearSettings}
+                    onClose={() => setShowSettings(false)}
+                />
+            )}
             <header className="w-full max-w-5xl mx-auto text-center mb-6">
+                <div className="flex justify-end mb-2">
+                    <button
+                        onClick={() => setShowSettings(true)}
+                        className={`inline-flex items-center gap-2 rounded-md border px-3 py-1.5 text-sm font-medium shadow-sm ${settingsMissing ? 'border-brand-accent bg-amber-50 text-amber-800' : 'border-gray-300 bg-white text-gray-700 hover:bg-gray-50'}`}
+                    >
+                        <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fillRule="evenodd" d="M11.49 3.17c-.38-1.56-2.6-1.56-2.98 0a1.532 1.532 0 01-2.286.948c-1.372-.836-2.942.734-2.106 2.106.54.886.061 2.042-.947 2.287-1.561.379-1.561 2.6 0 2.978a1.532 1.532 0 01.947 2.287c-.836 1.372.734 2.942 2.106 2.106a1.532 1.532 0 012.287.947c.379 1.561 2.6 1.561 2.978 0a1.533 1.533 0 012.287-.947c1.372.836 2.942-.734 2.106-2.106a1.533 1.533 0 01.947-2.287c1.561-.379 1.561-2.6 0-2.978a1.532 1.532 0 01-.947-2.287c.836-1.372-.734-2.942-2.106-2.106a1.532 1.532 0 01-2.287-.947zM10 13a3 3 0 100-6 3 3 0 000 6z" clipRule="evenodd" /></svg>
+                        {settingsMissing ? 'Set up AI' : `AI: ${llmSettings.model}`}
+                    </button>
+                </div>
                 <h1 className="text-4xl sm:text-5xl font-extrabold text-brand-primary tracking-tight">
                     Sage AI Hazard Checker
                 </h1>
@@ -182,7 +226,7 @@ const App: React.FC = () => {
                 </div>
             </main>
              <footer className="w-full max-w-5xl mx-auto text-center mt-8 text-sm text-gray-500">
-                <p>&copy; {new Date().getFullYear()} Sage AI Hazard Checker. Powered by Google Gemini.</p>
+                <p>&copy; {new Date().getFullYear()} Sage AI Hazard Checker. Uses the AI model you choose in AI settings.</p>
             </footer>
         </div>
     );

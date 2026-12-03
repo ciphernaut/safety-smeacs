@@ -2,6 +2,123 @@ import { GoogleGenAI, Type } from "@google/genai";
 import { AnalysisResult, Hazard } from '../types';
 import { agencyTypes } from "../aiims/agencies";
 import { aiimsFunctions, lookupTable, roleNames } from "../aiims/lookup-table";
+import { LlmSettings, settingsProblem } from "./llmSettings";
+
+// ---------------------------------------------------------------------------
+// Provider plumbing: one call shape for the Gemini native API and any
+// OpenAI-compatible /chat/completions endpoint (OpenAI, OpenRouter, Ollama, ...).
+// ---------------------------------------------------------------------------
+
+interface ImageInput { base64: string; mimeType: string; }
+
+interface GenerateRequest {
+    prompt: string;
+    image?: ImageInput;
+    temperature: number;
+    /** Ask for JSON output. geminiSchema is used by Gemini; jsonSchema by OpenAI-compatible APIs. */
+    json?: { geminiSchema: object; jsonSchema: object };
+}
+
+const generateText = async (settings: LlmSettings, req: GenerateRequest): Promise<string> => {
+    const problem = settingsProblem(settings);
+    if (problem) throw new Error(problem);
+    return settings.provider === 'gemini' ? generateWithGemini(settings, req) : generateWithOpenAiCompatible(settings, req);
+};
+
+const generateWithGemini = async (settings: LlmSettings, req: GenerateRequest): Promise<string> => {
+    const ai = new GoogleGenAI({
+        apiKey: settings.apiKey.trim(),
+        ...(settings.endpoint.trim() ? { httpOptions: { baseUrl: settings.endpoint.trim() } } : {}),
+    });
+    const parts: any[] = [];
+    if (req.image) parts.push({ inlineData: { data: req.image.base64, mimeType: req.image.mimeType } });
+    parts.push({ text: req.prompt });
+
+    const response = await ai.models.generateContent({
+        model: settings.model.trim(),
+        contents: { parts },
+        config: {
+            temperature: req.temperature,
+            ...(req.json ? { responseMimeType: 'application/json', responseSchema: req.json.geminiSchema } : {}),
+        },
+    });
+    return response.text ?? '';
+};
+
+const generateWithOpenAiCompatible = async (settings: LlmSettings, req: GenerateRequest): Promise<string> => {
+    const url = settings.endpoint.trim().replace(/\/+$/, '') + '/chat/completions';
+    const content: any[] = [];
+    if (req.image) content.push({ type: 'image_url', image_url: { url: `data:${req.image.mimeType};base64,${req.image.base64}` } });
+    content.push({ type: 'text', text: req.prompt });
+
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (settings.apiKey.trim()) headers['Authorization'] = `Bearer ${settings.apiKey.trim()}`;
+
+    const send = (withResponseFormat: boolean) => fetch(url, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+            model: settings.model.trim(),
+            messages: [{ role: 'user', content }],
+            temperature: req.temperature,
+            ...(withResponseFormat && req.json
+                ? { response_format: { type: 'json_schema', json_schema: { name: 'result', schema: req.json.jsonSchema } } }
+                : {}),
+        }),
+    });
+
+    let res: Response;
+    try {
+        res = await send(true);
+        // Not every OpenAI-compatible server supports structured output; retry without it.
+        if (!res.ok && req.json && (res.status === 400 || res.status === 422)) res = await send(false);
+    } catch (e) {
+        throw new Error(`Could not reach ${url}. Check the endpoint, and that the server allows browser (CORS) requests.`);
+    }
+    if (!res.ok) {
+        const body = await res.text().catch(() => '');
+        throw new Error(`${res.status} ${res.statusText} from ${url}${body ? `: ${body.slice(0, 300)}` : ''}`);
+    }
+    const data = await res.json();
+    const text = data?.choices?.[0]?.message?.content;
+    if (typeof text !== 'string') throw new Error('The API response had no message content.');
+    return text;
+};
+
+/** Parse JSON from a model reply, tolerating ```json fences or surrounding prose. */
+const parseJsonReply = (text: string): any => {
+    const trimmed = text.trim();
+    try { return JSON.parse(trimmed); } catch { /* fall through */ }
+    const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/);
+    if (fenced) { try { return JSON.parse(fenced[1]); } catch { /* fall through */ } }
+    const start = trimmed.indexOf('{'), end = trimmed.lastIndexOf('}');
+    if (start !== -1 && end > start) return JSON.parse(trimmed.slice(start, end + 1));
+    throw new Error('The model did not return valid JSON.');
+};
+
+const analysisJsonSchema = {
+    type: 'object',
+    properties: {
+        hazards: {
+            type: 'array',
+            items: {
+                type: 'object',
+                properties: {
+                    hazard: { type: 'string' },
+                    description: { type: 'string' },
+                    severity: { type: 'string', enum: ['Low', 'Medium', 'High'] },
+                    mitigation: { type: 'string' },
+                },
+                required: ['hazard', 'description', 'severity', 'mitigation'],
+                additionalProperties: false,
+            },
+        },
+        requires_operational_response: { type: 'boolean' },
+        aiims_severity_level: { type: 'integer', enum: [1, 2, 3] },
+    },
+    required: ['hazards', 'requires_operational_response', 'aiims_severity_level'],
+    additionalProperties: false,
+};
 
 
 const HAZARD_ANALYSIS_PROMPT = `You are an expert in occupational safety and health with incident command experience. Your task is three-fold.
@@ -58,44 +175,27 @@ const analysisResponseSchema = {
 
 
 export const analyzeImageForHazards = async (
+    settings: LlmSettings,
     base64Image: string,
     mimeType: string
 ): Promise<AnalysisResult> => {
     try {
-        const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
-        
-        const imagePart = {
-            inlineData: {
-                data: base64Image,
-                mimeType,
-            },
-        };
-
-        const textPart = {
-            text: HAZARD_ANALYSIS_PROMPT,
-        };
-
-        const response = await ai.models.generateContent({
-            model: 'gemini-2.5-flash',
-            contents: { parts: [imagePart, textPart] },
-            config: {
-                responseMimeType: 'application/json',
-                responseSchema: analysisResponseSchema,
-                temperature: 0.2,
-            },
+        const text = await generateText(settings, {
+            prompt: HAZARD_ANALYSIS_PROMPT,
+            image: { base64: base64Image, mimeType },
+            temperature: 0.2,
+            json: { geminiSchema: analysisResponseSchema, jsonSchema: analysisJsonSchema },
         });
+        const result: { hazards: Hazard[], requires_operational_response: boolean, aiims_severity_level: 1 | 2 | 3 } = parseJsonReply(text);
 
-        const jsonText = response.text.trim();
-        const result: { hazards: Hazard[], requires_operational_response: boolean, aiims_severity_level: 1 | 2 | 3 } = JSON.parse(jsonText);
-        
         return {
-            hazards: result.hazards,
-            requiresOperationalResponse: result.requires_operational_response,
-            aiimsSeverityLevel: result.aiims_severity_level,
+            hazards: Array.isArray(result.hazards) ? result.hazards : [],
+            requiresOperationalResponse: !!result.requires_operational_response,
+            aiimsSeverityLevel: [1, 2, 3].includes(result.aiims_severity_level) ? result.aiims_severity_level : 1,
         };
 
     } catch (error) {
-        console.error("Error analyzing image with Gemini API:", error);
+        console.error("Error analyzing image:", error);
         if (error instanceof Error) {
             throw new Error(`Failed to analyze image: ${error.message}`);
         }
@@ -154,6 +254,7 @@ Generate the response as a well-formatted text report with bold titles.
 
 
 export const generateSmeacsReport = async (
+    settings: LlmSettings,
     hazards: Hazard[],
     level: string,
     agency: string,
@@ -166,23 +267,13 @@ export const generateSmeacsReport = async (
     if (!hazards || hazards.length === 0) {
         return "No hazards were provided to generate a SMEACS report.";
     }
-    
+
     try {
-        const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
         const prompt = generateSmeacsPrompt(hazards, level, agency, func, subUnit, mission, vector, wordCount);
-
-        const response = await ai.models.generateContent({
-            model: 'gemini-2.5-flash',
-            contents: prompt,
-            config: {
-                temperature: 0.3,
-            }
-        });
-
-        return response.text;
+        return await generateText(settings, { prompt, temperature: 0.3 });
 
     } catch (error) {
-        console.error("Error generating SMEACS report with Gemini API:", error);
+        console.error("Error generating SMEACS report:", error);
         if (error instanceof Error) {
             throw new Error(`Failed to generate SMEACS report: ${error.message}`);
         }
