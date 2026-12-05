@@ -50,8 +50,49 @@ const generateWithGemini = async (settings: LlmSettings, req: GenerateRequest): 
     return response.text ?? '';
 };
 
+const isLoopbackHost = (host: string) =>
+    host === 'localhost' || host.endsWith('.localhost') || host === '127.0.0.1' || host === '[::1]';
+
+/** True for addresses on a home/office network: .local names, single-label names and private IPv4 ranges. */
+const isPrivateNetworkHost = (host: string) =>
+    isLoopbackHost(host) || host.endsWith('.local') || host.endsWith('.lan') || host.endsWith('.home.arpa') || !host.includes('.') ||
+    /^10\./.test(host) || /^192\.168\./.test(host) || /^172\.(1[6-9]|2\d|3[01])\./.test(host) || /^169\.254\./.test(host);
+
+/** Explain why the browser itself will refuse to call this endpoint from this page, or return null. */
+const browserBlockReason = (target: URL): string | null => {
+    if (location.protocol === 'https:' && target.protocol === 'http:' && !isLoopbackHost(target.hostname)) {
+        return `This page is served over HTTPS, so the browser blocks requests to the plain-HTTP address ${target.origin} ` +
+            `("mixed content"). No setting can override this. Either give the model server an HTTPS address with a trusted ` +
+            `certificate, or run this app over HTTP on your own network (see "Local model servers" in the README).`;
+    }
+    return null;
+};
+
+/** Message for a request that failed before any HTTP response arrived. */
+const unreachableMessage = (target: URL): string => {
+    const reasons = [
+        'the server is down, or the address or port is wrong',
+        `the server doesn't allow requests from web pages: it must answer the browser's CORS preflight (an OPTIONS request) ` +
+        `with Access-Control-Allow-Origin, Access-Control-Allow-Methods and Access-Control-Allow-Headers (content-type, authorization)`,
+    ];
+    if (isPrivateNetworkHost(target.hostname) && !isPrivateNetworkHost(location.hostname)) {
+        reasons.push(`this public page is calling a device on your local network, which Chrome only allows if you accept its ` +
+            `"access devices on your local network" prompt and the server also sends Access-Control-Allow-Private-Network: true`);
+    }
+    return `Could not reach ${target.origin}. The browser doesn't say why, but likely causes are: ` +
+        reasons.map((r, i) => `(${i + 1}) ${r}`).join('; ') + '.';
+};
+
 const generateWithOpenAiCompatible = async (settings: LlmSettings, req: GenerateRequest): Promise<string> => {
     const url = settings.endpoint.trim().replace(/\/+$/, '') + '/chat/completions';
+    let target: URL;
+    try {
+        target = new URL(url);
+    } catch {
+        throw new Error(`"${settings.endpoint}" isn't a valid URL. It should look like https://api.openai.com/v1`);
+    }
+    const blocked = browserBlockReason(target);
+    if (blocked) throw new Error(blocked);
     const content: any[] = [];
     if (req.image) content.push({ type: 'image_url', image_url: { url: `data:${req.image.mimeType};base64,${req.image.base64}` } });
     content.push({ type: 'text', text: req.prompt });
@@ -78,7 +119,7 @@ const generateWithOpenAiCompatible = async (settings: LlmSettings, req: Generate
         // Not every OpenAI-compatible server supports structured output; retry without it.
         if (!res.ok && req.json && (res.status === 400 || res.status === 422)) res = await send(false);
     } catch (e) {
-        throw new Error(`Could not reach ${url}. Check the endpoint, and that the server allows browser (CORS) requests.`);
+        throw new Error(unreachableMessage(target));
     }
     if (!res.ok) {
         const body = await res.text().catch(() => '');

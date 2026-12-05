@@ -39,3 +39,15 @@ Supported API types:
   rather than the platform, so it will work there once Chrome adds it. It's a small model, so expect simpler results than cloud models.
 
 Hazard analysis sends a photo, so pick a model that accepts images.
+
+### Local model servers
+
+A browser can only call a model server that sends CORS headers. A page served over **HTTPS**, like the GitHub Pages demo, also can't call a
+plain **HTTP** address on your network at all. For a local server without CORS, run the app yourself with the built-in proxy:
+
+```bash
+LLM_PROXY_TARGET=http://my-llm-box.local:8080 npm run dev   # or put LLM_PROXY_TARGET in .env.local
+```
+
+Then choose **OpenAI-compatible** and use `http://<address of this app>:3000/llm/v1` as the endpoint. The dev server forwards
+`/llm/*` to your model server, so the browser only ever talks to the app's own address.
