@@ -4,34 +4,6 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Sage AI Hazard Checker</title>
-    <script src="https://cdn.tailwindcss.com"></script>
-    <script>
-      tailwind.config = {
-        theme: {
-          extend: {
-            colors: {
-              'brand-primary': '#1e3a8a', // A deep blue
-              'brand-secondary': '#3b82f6', // A lighter, friendly blue
-              'brand-accent': '#f59e0b', // A warm amber for accents/warnings
-              'severity-high': '#dc2626', // Red-600
-              'severity-medium': '#f97316', // Orange-500
-              'severity-low': '#16a34a', // Green-600
-            },
-          }
-        }
-      }
-    </script>
-  <script type="importmap">
-{
-  "imports": {
-    "@google/genai": "https://aistudiocdn.com/@google/genai@^1.29.1",
-    "react/": "https://aistudiocdn.com/react@^19.2.0/",
-    "react": "https://aistudiocdn.com/react@^19.2.0",
-    "react-dom/": "https://aistudiocdn.com/react-dom@^19.2.0/",
-    "jspdf": "https://esm.sh/jspdf@2.5.1"
-  }
-}
-</script>
 </head>
   <body class="bg-gray-100">
     <div id="root"></div>
